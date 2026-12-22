@@ -4,24 +4,38 @@
 {% include 'navbar.html' %}  <!-- Include the navigation bar -->
 
 <div class="container mt-5">
-    <h1 class="mb-4">File List</h1>  <!-- Heading for the file list page -->
-    <table class="table table-striped">  <!-- Table to display files with striped style -->
+    <h1 class="mb-4">Signed Messages (ASiC)</h1>  <!-- Heading for the signed messages page -->
+    <p class="text-muted">
+        Transactions sent by this client through the X-Road Security Server (newest first).
+        "Download" requests the signed request and response messages of the transaction (ASiC-E containers in a ZIP
+        archive) from the Security Server. The Security Server keeps them only while they are in its message log
+        (30 days by default), and only if message logging is enabled there.
+    </p>
+    <table class="table table-striped">  <!-- Table to display transactions with striped style -->
         <thead>
             <tr>
-                <th scope="col">File Name</th>  <!-- Column header for file names -->
-                <th scope="col">Creation Date and Time</th>  <!-- Column header for creation date and time -->
+                <th scope="col">Date and Time</th>  <!-- Column header for the transaction time -->
+                <th scope="col">Operation</th>  <!-- Column header for HTTP method and path -->
+                <th scope="col">HTTP Status</th>  <!-- Column header for the response status -->
+                <th scope="col">Query ID (X-Road-Id)</th>  <!-- Column header for the X-Road message id -->
                 <th scope="col">Actions</th>  <!-- Column header for actions -->
             </tr>
         </thead>
         <tbody>
-            {% for file in files %}  <!-- Loop through all files -->
+            {% for t in transactions %}  <!-- Loop through all transactions -->
             <tr>
-                <td>{{ file.name }}</td>  <!-- Display the file name -->
-                <td>{{ file.creation_time }}</td>  <!-- Display the file creation date and time -->
+                <td>{{ t.time }}</td>
+                <td>{{ t.operation }}</td>
+                <td>{{ t.status }}</td>
+                <td><code>{{ t.queryId }}</code></td>
                 <td>
-                    <a href="{{ url_for('download_file', filename=file.name) }}" class="btn btn-primary">Download</a>  <!-- Download file link -->
+                    <a href="{{ url_for('download_asic', query_id=t.queryId) }}" class="btn btn-primary">
+                        Download{% if t.downloaded %} (saved copy){% endif %}
+                    </a>  <!-- Download link for the signed messages archive -->
                 </td>
             </tr>
+            {% else %}
+            <tr><td colspan="5">No transactions recorded yet.</td></tr>
             {% endfor %}
         </tbody>
     </table>

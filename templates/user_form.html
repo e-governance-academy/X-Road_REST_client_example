@@ -11,12 +11,10 @@
         <div class="card-body">
             <h5 class="card-title"><i class="fas fa-user"></i> Name: {{ item.name }}</h5>  <!-- Display the name with a user icon -->
             <p class="card-text"><strong>Surname:</strong> {{ item.surname }}</p>  <!-- Display the surname -->
-            <p class="card-text"><strong>Patronymic:</strong> {{ item.patronym }}</p>  <!-- Display the patronymic -->
+            <p class="card-text"><strong>Patronymic:</strong> {{ item.patronym or '' }}</p>  <!-- Display the patronymic (optional) -->
             <p class="card-text"><strong>Date of Birth:</strong> {{ item.dateOfBirth }}</p>  <!-- Display the date of birth -->
             <p class="card-text"><strong>Gender:</strong> {{ item.gender }}</p>  <!-- Display the gender -->
-            <p class="card-text"><strong>RNOKPP:</strong> {{ item.rnokpp }}</p>  <!-- Display the RNOKPP -->
-            <p class="card-text"><strong>Passport Number:</strong> {{ item.passportNumber }}</p>  <!-- Display the passport number -->
-            <p class="card-text"><strong>UNZR:</strong> {{ item.unzr }}</p>  <!-- Display the UNZR -->
+            <p class="card-text"><strong>Person ID:</strong> {{ item.personId }}</p>  <!-- Display the personId -->
         </div>
     </div>
     {% endfor %}

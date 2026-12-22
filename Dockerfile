@@ -6,7 +6,7 @@
 
 # Want to help us make this template better? Share your feedback here: https://forms.gle/ybq9Krt8jtBL3iCk7
 
-ARG PYTHON_VERSION=3.10.14
+ARG PYTHON_VERSION=3.12
 FROM python:${PYTHON_VERSION}-slim as base
 
 # Prevents Python from writing pyc files.
@@ -32,6 +32,8 @@ RUN adduser \
 
 # Create the certs directory and set correct permissions
 RUN mkdir -p /app/certs && chown -R appuser:appuser /app/certs
+# Private keys are kept outside the certificate directory offered for download in the web interface
+RUN mkdir -p /app/keys && chown -R appuser:appuser /app/keys && chmod 700 /app/keys
 RUN mkdir -p /app/asic && chown -R appuser:appuser /app/asic
 
 # Download dependencies as a separate step to take advantage of Docker's caching.
@@ -45,20 +47,20 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # Copy the source code into the container.
 COPY . .
 
-# Fix ownership of certs and asic after copying
-RUN chown -R appuser:appuser /app/certs /app/asic
+# Fix ownership of certs, keys and asic after copying
+RUN chown -R appuser:appuser /app/certs /app/keys /app/asic && chmod 700 /app/keys
 
 # Switch to the non-privileged user to run the application.
 USER appuser
 
-# Expose the port that the application listens on.
-EXPOSE 5000
-ARG FLASK_APP=app.py
+# Expose the ports that the application listens on (5000 - HTTP, 5001 - HTTPS).
+EXPOSE 5000 5001
+
+# Listener defaults used with USE_ENV_CONFIG=true (with a mounted config.ini, its [web] section is used).
+# WEB_LISTENER selects the listener of this container: http or https.
+ENV WEB_LISTENER=http \
+    WEB_HTTP_PORT=5000 \
+    WEB_HTTPS_PORT=5001
 
 # Run the application.
-#CMD gunicorn --bind 0.0.0.0:5000 app:app
-
-ARG FLASK_APP=app.py
-#ARG FLASK_ENV=development
-ARG FLASK_DEBUG=0
-CMD python -m flask run --host=0.0.0.0 --port=5000
+CMD ["gunicorn", "-c", "gunicorn_conf.py", "app:app"]

@@ -13,6 +13,14 @@ services:
       context: .
     ports:
       - 5000:5000
+    # For HTTPS instead of HTTP: map 5001:5001, set WEB_LISTENER=https and mount ./certs (web_cert.pem)
+    # and ./keys (web_key.pem)
+    #  - 5001:5001
+    # environment:
+    #   - WEB_LISTENER=https
+    # volumes:
+    #   - ./certs:/app/certs
+    #   - ./keys:/app/keys
 
 # The commented out section below is an example of how to define a PostgreSQL
 # database that your application can use. `depends_on` tells Docker Compose to

@@ -11,7 +11,7 @@
                 <th scope="col">First Name</th>
                 <th scope="col">Last Name</th>
                 <th scope="col">Patronymic</th>
-                <th scope="col">UNZR</th>
+                <th scope="col">Person ID</th>
                 <th scope="col">Actions</th>
             </tr>
         </thead>
@@ -20,8 +20,8 @@
             <tr>
                 <td>{{ item.name }}</td>  <!-- Display first name -->
                 <td>{{ item.surname }}</td>  <!-- Display last name -->
-                <td>{{ item.patronym }}</td>  <!-- Display patronymic -->
-                <td>{{ item.unzr }}</td>  <!-- Display UNZR -->
+                <td>{{ item.patronym or '' }}</td>  <!-- Display patronymic -->
+                <td>{{ item.personId }}</td>  <!-- Display personId -->
                 <td>
                     <button class="btn btn-info" onclick="showDetails({{ item.id }})">Details</button>  <!-- Button to show details -->
                 </td>
@@ -46,38 +46,34 @@
                 <form id="detailsForm">
                     <div class="form-group">
                         <label for="detailName">First Name</label>
-                        <input type="text" class="form-control" id="detailName" disabled>  <!-- First name field -->
+                        <input type="text" class="form-control" id="detailName" disabled required maxlength="128"
+                               pattern="[\p{L}']+(?:(?: |-)[\p{L}']+)*" placeholder="e.g. John" title="Letters and apostrophe; single space or hyphen between parts">  <!-- First name field -->
                     </div>
                     <div class="form-group">
                         <label for="detailSurname">Last Name</label>
-                        <input type="text" class="form-control" id="detailSurname" disabled>  <!-- Last name field -->
+                        <input type="text" class="form-control" id="detailSurname" disabled required maxlength="128"
+                               pattern="[\p{L}']+(?:(?: |-)[\p{L}']+)*" placeholder="e.g. Smith" title="Letters and apostrophe; single space or hyphen between parts">  <!-- Last name field -->
                     </div>
                     <div class="form-group">
                         <label for="detailPatronym">Patronymic</label>
-                        <input type="text" class="form-control" id="detailPatronym" disabled>  <!-- Patronymic field -->
+                        <input type="text" class="form-control" id="detailPatronym" disabled maxlength="128"
+                               pattern="[\p{L}']+(?:(?: |-)[\p{L}']+)*" placeholder="Optional" title="Optional; letters and apostrophe; single space or hyphen between parts">  <!-- Patronymic field (optional) -->
                     </div>
                     <div class="form-group">
                         <label for="detailDateOfBirth">Date of Birth</label>
-                        <input type="text" class="form-control" id="detailDateOfBirth" disabled>  <!-- Birth date field -->
+                        <input type="date" class="form-control" id="detailDateOfBirth" disabled required>  <!-- Birth date field -->
                     </div>
                     <div class="form-group">
                         <label for="detailGender">Gender</label>
-                        <select class="form-control" id="detailGender" disabled>  <!-- Gender field -->
+                        <select class="form-control" id="detailGender" disabled required>  <!-- Gender field -->
                             <option value="male">Male</option>
                             <option value="female">Female</option>
                         </select>
                     </div>
                     <div class="form-group">
-                        <label for="detailRnokpp">RNOKPP</label>
-                        <input type="text" class="form-control" id="detailRnokpp" disabled>  <!-- RNOKPP field -->
-                    </div>
-                    <div class="form-group">
-                        <label for="detailPassportNumber">Passport Number</label>
-                        <input type="text" class="form-control" id="detailPassportNumber" disabled>  <!-- Passport number field -->
-                    </div>
-                    <div class="form-group">
-                        <label for="detailUnzr">UNZR</label>
-                        <input type="text" class="form-control" id="detailUnzr" disabled>  <!-- UNZR field -->
+                        <label for="detailPersonId">Person ID</label>
+                        <input type="text" class="form-control" id="detailPersonId" disabled>  <!-- personId field -->
+                        <small class="form-text text-muted">Person ID identifies the record and cannot be changed.</small>
                     </div>
                 </form>
                 <!-- Message box -->
@@ -92,6 +88,7 @@
     </div>
 </div>
 
+<script src="{{ url_for('static', filename='person_validation.js') }}"></script>
 <script>
 let currentItemId;  // Variable to store the current item ID
 
@@ -103,12 +100,11 @@ function showDetails(id) {
     // Fill form fields with item details
     document.getElementById('detailName').value = details.name;
     document.getElementById('detailSurname').value = details.surname;
-    document.getElementById('detailPatronym').value = details.patronym;
+    document.getElementById('detailPatronym').value = details.patronym ?? '';  // patronym is optional
     document.getElementById('detailDateOfBirth').value = details.dateOfBirth;
     document.getElementById('detailGender').value = details.gender;
-    document.getElementById('detailRnokpp').value = details.rnokpp;
-    document.getElementById('detailPassportNumber').value = details.passportNumber;
-    document.getElementById('detailUnzr').value = details.unzr;
+    document.getElementById('detailPersonId').value = details.personId;
+    document.getElementById('detailDateOfBirth').max = PersonValidation.today();  // Future dates cannot be selected
 
     document.getElementById('editButton').textContent = 'Edit';  // Set edit button text
     toggleFields(false);  // Disable form fields
@@ -126,18 +122,25 @@ function editDetails() {
     const isEditing = editButton.textContent === 'Save';
 
     if (isEditing) {
-        // Save changes
+        // Save changes (the service finds the record by personId, so personId is sent but cannot be edited)
         const updatedItem = {
-            id: currentItemId,
             name: document.getElementById('detailName').value,
             surname: document.getElementById('detailSurname').value,
             patronym: document.getElementById('detailPatronym').value,
             dateOfBirth: document.getElementById('detailDateOfBirth').value,
             gender: document.getElementById('detailGender').value,
-            rnokpp: document.getElementById('detailRnokpp').value,
-            passportNumber: document.getElementById('detailPassportNumber').value,
-            unzr: document.getElementById('detailUnzr').value,
+            personId: document.getElementById('detailPersonId').value,
         };
+        // Front-end validation: HTML constraints first, then the same rules as the back-end and the service
+        const messageBox = document.getElementById('messageBox');
+        if (!document.getElementById('detailsForm').reportValidity()) {
+            return;
+        }
+        const errors = PersonValidation.validatePerson(updatedItem);
+        if (errors.length) {
+            PersonValidation.showErrors(errors, messageBox);
+            return;
+        }
 
         // Send update to the server
         fetch('/edit', {
@@ -147,26 +150,7 @@ function editDetails() {
             },
             body: JSON.stringify(updatedItem),
         })
-        .then(response => {
-            const messageBox = document.getElementById('messageBox');
-            if (response.status === 200) {
-                response.json().then(data => {
-                    messageBox.textContent = 'Data updated successfully';
-                    messageBox.className = 'alert alert-success';
-                    messageBox.style.display = 'block';
-                });
-            } else if (response.status === 204) {
-                messageBox.textContent = 'No changes were made';
-                messageBox.className = 'alert alert-info';
-                messageBox.style.display = 'block';
-            } else {
-                response.json().then(data => {
-                    messageBox.textContent = `Error: ${JSON.stringify(data)}`;
-                    messageBox.className = 'alert alert-danger';
-                    messageBox.style.display = 'block';
-                });
-            }
-        })
+        .then(response => PersonValidation.showResponse(response, messageBox, 'Data updated successfully', 'No changes were made'))
         .catch(error => {
             const messageBox = document.getElementById('messageBox');
             messageBox.textContent = `Error: ${error.message}`;
@@ -182,32 +166,22 @@ function editDetails() {
 }
 
 function deleteItem() {
-    const unzr = document.getElementById('detailUnzr').value;
-
+    const personId = document.getElementById('detailPersonId').value;
+    const messageBox = document.getElementById('messageBox');
+    const errors = PersonValidation.validateSearch('personId', personId);
+    if (errors.length) {
+        PersonValidation.showErrors(errors, messageBox);
+        return;
+    }
     // Send delete request
     fetch('/delete', {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ unzr: unzr }),
+        body: JSON.stringify({ personId: personId }),
     })
-    .then(response => {
-        const messageBox = document.getElementById('messageBox');
-        if (response.status === 200) {
-            response.json().then(data => {
-                messageBox.textContent = 'Data deleted successfully';
-                messageBox.className = 'alert alert-success';
-                messageBox.style.display = 'block';
-            });
-        } else {
-            response.json().then(data => {
-                messageBox.textContent = `Error: ${JSON.stringify(data)}`;
-                messageBox.className = 'alert alert-danger';
-                messageBox.style.display = 'block';
-            });
-        }
-    })
+    .then(response => PersonValidation.showResponse(response, messageBox, 'Data deleted successfully', 'Nothing was deleted (record not found)'))
     .catch(error => {
         const messageBox = document.getElementById('messageBox');
         messageBox.textContent = `Error: ${error.message}`;
@@ -222,9 +196,7 @@ function toggleFields(enable) {
     document.getElementById('detailPatronym').disabled = !enable;
     document.getElementById('detailDateOfBirth').disabled = !enable;
     document.getElementById('detailGender').disabled = !enable;
-    document.getElementById('detailRnokpp').disabled = !enable;
-    document.getElementById('detailPassportNumber').disabled = !enable;
-    document.getElementById('detailUnzr').disabled = !enable;
+    // detailPersonId always stays disabled: personId identifies the record in the service
 }
 </script>
 {% endblock %}

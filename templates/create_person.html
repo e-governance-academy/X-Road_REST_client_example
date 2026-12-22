@@ -7,18 +7,26 @@
     <div id="messageBox" style="display: none;"></div>  <!-- Field for displaying messages -->
 
     <h2>Create a New Record</h2>
+    <!-- Validation is done three times: here in the browser (HTML attributes + JavaScript),
+         in the client back-end (validation.py) and in the X-Road REST service -->
     <form id="createForm" method="POST" action="/create">
         <div class="form-group">
             <label for="name">First Name</label>
-            <input type="text" class="form-control" id="name" name="name" required>  <!-- Field for entering first name -->
+            <input type="text" class="form-control" id="name" name="name" required maxlength="128"
+                   pattern="[\p{L}']+(?:(?: |-)[\p{L}']+)*" placeholder="e.g. John" title="Letters and apostrophe; single space or hyphen between parts">  <!-- Field for entering first name -->
+            <small class="form-text text-muted">Letters and apostrophe; single space or hyphen between parts.</small>
         </div>
         <div class="form-group">
             <label for="surname">Last Name</label>
-            <input type="text" class="form-control" id="surname" name="surname" required>  <!-- Field for entering last name -->
+            <input type="text" class="form-control" id="surname" name="surname" required maxlength="128"
+                   pattern="[\p{L}']+(?:(?: |-)[\p{L}']+)*" placeholder="e.g. Smith" title="Letters and apostrophe; single space or hyphen between parts">  <!-- Field for entering last name -->
+            <small class="form-text text-muted">Letters and apostrophe; single space or hyphen between parts.</small>
         </div>
         <div class="form-group">
-            <label for="patronymic">Patronymic</label>
-            <input type="text" class="form-control" id="patronym" name="patronym" required>  <!-- Field for entering patronymic -->
+            <label for="patronym">Patronymic</label>
+            <input type="text" class="form-control" id="patronym" name="patronym" maxlength="128"
+                   pattern="[\p{L}']+(?:(?: |-)[\p{L}']+)*" placeholder="Optional" title="Optional; letters and apostrophe; single space or hyphen between parts">  <!-- Field for entering patronymic (optional) -->
+            <small class="form-text text-muted">Optional. Letters and apostrophe; single space or hyphen between parts.</small>
         </div>
         <div class="form-group">
             <label for="gender">Gender</label>
@@ -30,26 +38,26 @@
         <div class="form-group">
             <label for="dateOfBirth">Date of Birth</label>
             <input type="date" class="form-control" id="dateOfBirth" name="dateOfBirth" required>  <!-- Field for entering date of birth -->
+            <small class="form-text text-muted">Cannot be in the future.</small>
         </div>
         <div class="form-group">
-            <label for="passportNumber">Passport Number</label>
-            <input type="text" class="form-control" id="passportNumber" name="passportNumber" required>  <!-- Field for entering passport number -->
-        </div>
-        <div class="form-group">
-            <label for="unzr">UNZR</label>
-            <input type="text" class="form-control" id="unzr" name="unzr" required>  <!-- Field for entering UNZR -->
-        </div>
-        <div class="form-group">
-            <label for="rnokpp">RNOKPP</label>
-            <input type="text" class="form-control" id="rnokpp" name="rnokpp" required>  <!-- Field for entering RNOKPP -->
+            <label for="personId">Person ID</label>
+            <input type="text" class="form-control" id="personId" name="personId" required
+                   minlength="13" maxlength="13" pattern="[0-9]{13}" inputmode="numeric"
+                   placeholder="e.g. 2024102412345" title="Exactly 13 digits 0-9">  <!-- Field for entering personId -->
+            <small class="form-text text-muted">Exactly 13 digits 0-9, without spaces or dashes.</small>
         </div>
         <button type="submit" class="btn btn-primary">Create Record</button>  <!-- Submit button -->
     </form>
 </div>
 
+<script src="{{ url_for('static', filename='person_validation.js') }}"></script>
 <script>
+document.getElementById('dateOfBirth').max = PersonValidation.today();  // Future dates cannot be selected
+
 document.getElementById('createForm').addEventListener('submit', function(event) {
     event.preventDefault();  // Prevent the default form submission behavior
+    // The browser has already checked the HTML constraints (required, pattern, maxlength, max) at this point
 
     const form = event.target;
     const formData = new FormData(form);
@@ -59,6 +67,16 @@ document.getElementById('createForm').addEventListener('submit', function(event)
     formData.forEach((value, key) => {
         formObject[key] = value;  // Convert form data to an object
     });
+    if (!formObject.patronym) {
+        delete formObject.patronym;  // Patronymic is optional: omit it when empty
+    }
+
+    // Front-end validation with the same rules as the back-end and the service
+    const errors = PersonValidation.validatePerson(formObject);
+    if (errors.length) {
+        PersonValidation.showErrors(errors, messageBox);
+        return;
+    }
 
     fetch(form.action, {
         method: form.method,
@@ -67,21 +85,7 @@ document.getElementById('createForm').addEventListener('submit', function(event)
         },
         body: JSON.stringify(formObject),  // Convert form data to JSON and send to the server
     })
-    .then(response => {
-        if (response.status === 200) {
-            response.json().then(data => {
-                messageBox.textContent = 'Record created successfully!';  // Show success message
-                messageBox.className = 'alert alert-success';
-                messageBox.style.display = 'block';
-            });
-        } else if (response.status === 422) {
-            response.json().then(data => {
-                messageBox.textContent = `Error occurred: ${JSON.stringify(data)}`;  // Show error message
-                messageBox.className = 'alert alert-danger';
-                messageBox.style.display = 'block';
-            });
-        }
-    })
+    .then(response => PersonValidation.showResponse(response, messageBox, 'Record created successfully!'))
     .catch(error => {
         messageBox.textContent = `Error occurred: ${error.message}`;  // Show error message if the request fails
         messageBox.className = 'alert alert-danger';
