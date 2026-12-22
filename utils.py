@@ -1,7 +1,7 @@
 import configparser
 import uuid
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 import requests
 # from requests import Response
 
@@ -15,6 +15,8 @@ import datetime
 import os
 import logging
 import sys
+import json
+import fcntl
 
 logger = logging.getLogger(__name__)
 
@@ -63,12 +65,15 @@ class Config:
         # X-Road section
         self.xroad_protocol = get_config_value('xroad', 'protocol', required=True)
         self.xroad_host = get_config_value('xroad', 'host', required=True)
-        #self.trembita_purpose = get_config_value('xroad', 'purpose_id', '')
         self.cert_path = get_config_value('xroad', 'cert_path', 'certs')
+        # Private keys are kept in a separate directory that is not accessible from the web interface
+        self.key_path = get_config_value('xroad', 'key_path', 'keys')
         self.asic_path = get_config_value('xroad', 'asic_path', 'asic')
         self.cert_file = get_config_value('xroad', 'cert_file', 'cert.pem')
         self.key_file = get_config_value('xroad', 'key_file', 'key.pem')
         self.xroad_cert_file = get_config_value('xroad', 'xroad_cert_file' , 'xroad.pem')
+        # Download of signed message archives (ASiC) from the Security Server; disabled unless explicitly set to true
+        self.asic_download_enabled = str(get_config_value('xroad', 'asic_download', 'false')).strip().lower() == 'true'
         # Client subsystem identifiers
         self.client_instance = get_config_value('client', 'instance', required=True)
         self.client_org_type = get_config_value('client', 'memberClass', required=True)
@@ -92,6 +97,15 @@ class Config:
         self.telemetry_own_service_name = get_config_value('open-telemetry', 'own-service-name', 'x-road_rest_client_example')
         self.telemetry_endpoint = get_config_value('open-telemetry', 'endpoint', '')
         self.telemetry_sample_ratio = get_config_value('open-telemetry', 'sample_ratio', '0.0')
+        # Web (browser-facing) listeners; a listener is disabled when its port is not set (commented out)
+        self.web_address = get_config_value('web', 'address', '0.0.0.0')
+        self.web_http_port = get_config_value('web', 'http_port')
+        self.web_https_port = get_config_value('web', 'https_port')
+        self.web_tls_cert_file = get_config_value('web', 'tls_cert_file', 'web_cert.pem')
+        self.web_tls_key_file = get_config_value('web', 'tls_key_file', 'web_key.pem')
+        # Serve Bootstrap, jQuery, Popper and Font Awesome from the installed Flask-Bootstrap4 package instead of
+        # public CDNs, so the web client works in a closed network (default true)
+        self.web_serve_local_assets = str(get_config_value('web', 'serve_local_assets', 'true')).strip().lower() == 'true'
 
 
     def get(self, section, option):
@@ -126,64 +140,23 @@ def configure_logging(config_instance):
         )
 
 
-# def download_asic_from_trembita(queryId: str, config_instance):
-#     # https://sec1.gov/signature?&queryId=abc12345&xRoadInstance=SEVDEIR-TEST&memberClass=GOV&memberCode=
-#     # 12345678&subsystemCode=SUB
-#     # Retrieve ASIC container from the Trembita security server using a GET request
-#     asics_dir = config_instance.asic_path  # Get the ASIC directory path from the config file
-#
-#     query_params = {
-#         "queryId": queryId,
-#         "xRoadInstance": config_instance.client_instance,
-#         "memberClass": config_instance.client_org_type,
-#         "memberCode": config_instance.client_org_code,
-#         "subsystemCode": config_instance.client_org_sub
-#     }
-#
-#     if config_instance.trembita_protocol == "https":
-#         url = f"https://{config_instance.trembita_host}/signature"
-#         logger.info(f"Attempting to download ASIC from Trembita using URL: {url} and parameters: {query_params}")
-#
-#         try:
-#             # Send a GET request to download the message archive file
-#             response = requests.get(url, stream=True, params=query_params,
-#                                     cert=(os.path.join(config_instance.cert_path, config_instance.cert_file),
-#                                           os.path.join(config_instance.cert_path, config_instance.key_file)),
-#                                     verify=os.path.join(config_instance.cert_path, config_instance.tembita_cert_file))
-#             response.raise_for_status()
-#
-#             logger.info(f"Successfully received response from server with status code: {response.status_code}")
-#
-#             # Attempt to get the filename from Content-Disposition header
-#             content_disposition = response.headers.get('Content-Disposition')
-#             if content_disposition:
-#                 # Pattern to extract filename
-#                 filename_match = re.findall('filename="(.+)"', content_disposition)
-#                 if filename_match:
-#                     local_filename = filename_match[0]
-#                 else:
-#                     local_filename = 'downloaded_file.ext'
-#             else:
-#                 # If no header, use default filename
-#                 local_filename = 'downloaded_file.ext'
-#
-#             # Open local file in write-binary mode
-#             with open(f"{asics_dir}/{local_filename}", 'wb') as file:
-#                 # Iterate over response chunks and write to file
-#                 for chunk in response.iter_content(chunk_size=8192):
-#                     file.write(chunk)
-#             logger.info(f'File successfully downloaded and saved as: {local_filename}')
-#         except requests.exceptions.RequestException as e:
-#             logger.error(f"Error occurred while downloading the file: {e}")
-#             raise
-#     else:
-#         logger.error("Function download_asic_from_trembita works only with https protocol")
-#         raise ValueError("This function works only if Trembita uses the https protocol")
 
-def generate_key_cert_rsa(key: str, crt: str, path: str):
-    # RSA key and certificate generation
+def write_private_key(key_full_path: str, private_key):
+    # Write a private key readable only by the owner (mode 0600)
+    fd = os.open(key_full_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.TraditionalOpenSSL,
+            encryption_algorithm=serialization.NoEncryption()
+        ))
+    os.chmod(key_full_path, 0o600)
+
+
+def generate_key_cert_rsa(key: str, crt: str, path: str, key_path: str):
+    # RSA key and certificate generation (certificate in path, private key in key_path)
     logger.info("Generating RSA key and certificate")
-    logger.debug(f"Key filename: {key}, certificate filename: {crt}, directory: {path}")
+    logger.debug(f"Key filename: {key}, certificate filename: {crt}, directory: {path}, key directory: {key_path}")
     private_key = rsa.generate_private_key(
         public_exponent=65537,
         key_size=2048,
@@ -218,14 +191,9 @@ def generate_key_cert_rsa(key: str, crt: str, path: str):
     ).sign(private_key, hashes.SHA256())
 
     # Save private key to file
-    key_full_path = os.path.join(path, key)
+    key_full_path = os.path.join(key_path, key)
     try:
-        with open(key_full_path, "wb") as f:
-            f.write(private_key.private_bytes(
-                encoding=serialization.Encoding.PEM,
-                format=serialization.PrivateFormat.TraditionalOpenSSL,
-                encryption_algorithm=serialization.NoEncryption()
-            ))
+        write_private_key(key_full_path, private_key)
         logger.info(f"Key saved at {key_full_path}")
 
         # Save certificate to file
@@ -239,10 +207,10 @@ def generate_key_cert_rsa(key: str, crt: str, path: str):
         raise
 
 
-def generate_key_cert(key: str, crt: str, path: str):
-    # Private key and certificate generation
+def generate_key_cert(key: str, crt: str, path: str, key_path: str):
+    # Private key and certificate generation (certificate in path, private key in key_path)
     logger.info("Generating ECDSA key and certificate")
-    logger.debug(f"Key filename: {key}, certificate filename: {crt}, directory: {path}")
+    logger.debug(f"Key filename: {key}, certificate filename: {crt}, directory: {path}, key directory: {key_path}")
 
     # Generate ECDSA private key
     private_key = ec.generate_private_key(ec.SECP256R1())
@@ -276,14 +244,9 @@ def generate_key_cert(key: str, crt: str, path: str):
     ).sign(private_key, hashes.SHA256())
 
     # Save private key to file
-    key_full_path = os.path.join(path, key)
+    key_full_path = os.path.join(key_path, key)
     try:
-        with open(key_full_path, "wb") as f:
-            f.write(private_key.private_bytes(
-                encoding=serialization.Encoding.PEM,
-                format=serialization.PrivateFormat.TraditionalOpenSSL,
-                encryption_algorithm=serialization.NoEncryption()
-            ))
+        write_private_key(key_full_path, private_key)
         logger.info(f"Key saved at {key_full_path}")
 
         # Save certificate to file
@@ -295,42 +258,55 @@ def generate_key_cert(key: str, crt: str, path: str):
         logger.error(f"Error saving key or certificate: {e}")
         raise
 
-# def get_uxp_headers_from_config(config_instance) -> dict:
-#     # Build UXP headers for requests
-#     logger.debug("Constructing UXP headers")
-#     uxp_client_header_name = "UXP-Client"
-#     uxp_service_header_name = "UXP-Service"
-#     uxp_sevice_purpose_id = "Uxp-Purpose-Ids"
-#
-#     uxp_client_header_value = (
-#         f"{config_instance.client_instance}/"
-#         f"{config_instance.client_org_type}/"
-#         f"{config_instance.client_org_code}/"
-#         f"{config_instance.client_org_sub}"
-#     )
-#
-#     base_service_value = (
-#         f"{config_instance.service_instance}/"
-#         f"{config_instance.service_org_type}/"
-#         f"{config_instance.service_org_code}/"
-#         f"{config_instance.service_org_sub}/"
-#         f"{config_instance.service_org_name}"
-#     )
-#
-#     if config_instance.service_org_version:
-#         uxp_service_header_value = f"{base_service_value}/{config_instance.service_org_version}"
-#     else:
-#         uxp_service_header_value = base_service_value
-#
-#     purpose_id_value = config_instance.trembita_purpose
-#
-#     headers = {
-#         uxp_client_header_name: uxp_client_header_value,
-#         uxp_service_header_name: uxp_service_header_value,
-#         uxp_sevice_purpose_id: purpose_id_value
-#     }
-#     logger.debug(f"UXP headers constructed: {headers}")
-#     return headers
+
+def create_private_dir_if_not_exist(dir_path: str):
+    # Directory for private keys: accessible only by the owner (mode 0700)
+    os.makedirs(dir_path, mode=0o700, exist_ok=True)
+    os.chmod(dir_path, 0o700)
+
+
+def move_legacy_private_key(key: str, cert_dir: str, key_dir: str):
+    # Earlier versions kept private keys in the certificate directory, which is listed for download in the web
+    # interface. Move such a key to the private key directory (only if it is not there yet), so the existing
+    # certificate stays valid and no new key has to be registered on the X-Road Security Server.
+    legacy_path = os.path.join(cert_dir, key)
+    key_full_path = os.path.join(key_dir, key)
+    if not os.path.exists(key_full_path) and os.path.isfile(legacy_path):
+        try:
+            os.replace(legacy_path, key_full_path)
+            os.chmod(key_full_path, 0o600)
+            logger.warning(f"Private key {legacy_path} moved to {key_full_path} (outside the downloadable directory)")
+        except FileNotFoundError:
+            pass  # already moved by another process
+
+
+def is_private_key_file(file_path: str) -> bool:
+    # True if a file contains a PEM private key (such files are never listed or offered for download)
+    try:
+        with open(file_path, "rb") as f:
+            return b"PRIVATE KEY" in f.read(65536)
+    except OSError:
+        return True  # unreadable files are not offered either
+
+
+def ensure_key_cert(key: str, crt: str, path: str, key_path: str):
+    # Generate the X-Road client key (in key_path) and certificate (in path) only if they are missing.
+    # Several Gunicorn workers/listeners may start at the same time, so generation is serialized with a file lock
+    # (otherwise two processes could write a key and a certificate that do not belong together).
+    create_private_dir_if_not_exist(key_path)
+    key_full_path = os.path.join(key_path, key)
+    crt_full_path = os.path.join(path, crt)
+    lock_path = os.path.join(key_path, ".keygen.lock")
+    with open(lock_path, "w") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        try:
+            move_legacy_private_key(key, path, key_path)
+            if not os.path.exists(key_full_path) or not os.path.exists(crt_full_path):
+                logger.info(f"Key {key_full_path} or certificate {crt_full_path} not found")
+                generate_key_cert(key, crt, path, key_path)
+        finally:
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
+
 
 def get_xroad_headers_from_config(config_instance) -> dict:
     # Build X-Road headers for requests
@@ -339,7 +315,6 @@ def get_xroad_headers_from_config(config_instance) -> dict:
     xroad_query_id_header_name = "X-Road-Id"
     xroad_query_user_id_header_name = "X-Road-UserId"
     xroad_query_issue_header_name = "X-Road-Issue"
-    ##uxp_sevice_purpose_id = "Uxp-Purpose-Ids"
 
     xroad_client_header_value = (
         f"{config_instance.client_instance}/"
@@ -357,59 +332,15 @@ def get_xroad_headers_from_config(config_instance) -> dict:
     # was the cause of the service request. This field may be used by the client information system
     # to connect service requests (and responses) to working procedures.
 
-    #base_service_value = (
-    #    f"{config_instance.service_instance}/"
-    #    f"{config_instance.service_org_type}/"
-    #    f"{config_instance.service_org_code}/"
-    #    f"{config_instance.service_org_sub}/"
-    #    f"{config_instance.service_org_name}"
-    #)
-
-    #if config_instance.service_org_version:
-    #    uxp_service_header_value = f"{base_service_value}/{config_instance.service_org_version}"
-    #else:
-    #    uxp_service_header_value = base_service_value
-
-    #purpose_id_value = config_instance.trembita_purpose
 
     headers = {
         xroad_client_header_name: xroad_client_header_value,
         xroad_query_id_header_name: xroad_query_id_header_value,
         xroad_query_user_id_header_name: xroad_query_user_id_header_value,
         # xroad_query_issue_header_name: xroad_query_issue_header_value,
-        # uxp_sevice_purpose_id: purpose_id_value
     }
     logger.debug(f"X-Road headers constructed: {headers}")
     return headers
-
-# def get_uxp_query_params() -> dict:
-#     # Generate unique query parameters for UXP
-#     logger.debug("Generating UXP query parameters")
-#     uxp_query_id_name = "queryId"
-#     uxp_user_id_name = "userId"
-#
-#     uxp_query_id_value = str(uuid.uuid4())
-#     uxp_user_id_value = "Flask_client"  # any value can be set; during exchange this name
-#     # will be stored by the security server and visible, e.g., via the UXP Verifier transaction tool
-#
-#     params = {
-#         uxp_query_id_name: uxp_query_id_value,
-#         uxp_user_id_name: uxp_user_id_value
-#     }
-#
-#     logger.debug(f"UXP query parameters generated: {params}")
-#     return params
-
-
-# def get_base_trembita_uri(config_instance) -> str:
-#     # Compose base URI for Trembita service access
-#     logger.debug("Composing base Trembita URL for the client")
-#     if config_instance.trembita_protocol == "https":
-#         uri = f"https://{config_instance.trembita_host}/restapi"
-#     else:
-#         uri = f"http://{config_instance.trembita_host}/restapi"
-#     logger.debug(f"Base Trembita URI: {uri}")
-#     return uri
 
 
 def get_base_xroad_uri(config_instance) -> str:
@@ -436,29 +367,40 @@ def get_rest_xroad_uri(config_instance) -> str:
     return uri
 
 
+def get_client_tls_params(config_instance) -> dict:
+    # TLS parameters for HTTPS connections to the Security Server (mutual authentication)
+    if config_instance.xroad_protocol == "https":
+        return {
+            "cert": (os.path.join(config_instance.cert_path, config_instance.cert_file),
+                     os.path.join(config_instance.key_path, config_instance.key_file)),
+            "verify": os.path.join(config_instance.cert_path, config_instance.xroad_cert_file),
+        }
+    return {}
+
+
+def send_via_security_server(method: str, url: str, headers: dict, config_instance, **kwargs) -> requests.Response:
+    # Send a request through the Security Server (HTTP or HTTPS according to the configuration)
+    # and, if ASiC download is enabled, remember the transaction so its signed archive can be downloaded later
+    response = requests.request(method, url, headers=headers, **get_client_tls_params(config_instance), **kwargs)
+    if config_instance.asic_download_enabled:
+        # The Security Server returns the message id in the X-Road-Id response header; fall back to the sent value
+        query_id = response.headers.get("X-Road-Id", headers.get("X-Road-Id"))
+        path = urlsplit(url).path
+        operation = f"{method} {path[path.find('/person'):] if '/person' in path else path}"
+        record_transaction(config_instance, query_id, operation, response.status_code)
+    return response
+
+
 def get_person_from_service(parameter: str, value: str, config_instance) -> list:
     # Retrieve person information by parameter via X-Road service
     base_uri = get_rest_xroad_uri(config_instance) + "/person"
     headers = get_xroad_headers_from_config(config_instance)
-    query_params = None  # get_uxp_query_params()
 
     url = f"{base_uri}/{parameter}/{value}"
     encoded_url = quote(url, safe=':/')
     logger.info(f"Retrieving person information with parameter: {parameter} and value: {value}")
     try:
-        if config_instance.xroad_protocol == "https":
-            # Send HTTPS request to retrieve person data
-            response = requests.get(encoded_url, headers=headers, params=query_params,
-                                    cert=(os.path.join(config_instance.cert_path, config_instance.cert_file),
-                                          os.path.join(config_instance.cert_path, config_instance.key_file)),
-                                    verify=os.path.join(config_instance.cert_path, config_instance.xroad_cert_file))
-
-            #download_asic_from_trembita(query_params.get('queryId'), config_instance)
-        else:
-            # Send HTTP request to retrieve person data
-            response = requests.get(encoded_url, headers=headers, params=query_params)
-
-
+        response = send_via_security_server("GET", encoded_url, headers, config_instance)
     except Exception as e:
         logger.error(f"Error retrieving person information: {e}")
         raise ValueError(f"Error while sending HTTP GET: {e}")
@@ -473,102 +415,68 @@ def get_person_from_service(parameter: str, value: str, config_instance) -> list
     raise ValueError(f"Received HTTP code: {response.status_code}, error message: {response.text}")
 
 
+def _to_custom_response(response: requests.Response, action: str) -> CustomResponse:
+    # Convert the service response to CustomResponse; empty bodies (e.g. HTTP 204) and non-JSON bodies are handled
+    if not response.content:
+        logger.info(f"{action} complete, received empty response (HTTP {response.status_code}).")
+        return CustomResponse(status_code=response.status_code, body={"message": "Nothing to display"})
+    try:
+        body = response.json()
+    except ValueError:
+        body = {"message": response.text}
+    logger.info(f"{action} complete, received response (HTTP {response.status_code}): {body}")
+    return CustomResponse(status_code=response.status_code, body=body)
+
+
 def edit_person_in_service(data: dict, config_instance) -> CustomResponse:
-    # Edit person information via X-Road service
-    base_url = get_rest_xroad_uri(config_instance) + "/person"
+    # Edit person information via X-Road service (the service finds the record by personId)
+    url = get_rest_xroad_uri(config_instance) + "/person"
     headers = get_xroad_headers_from_config(config_instance)
-    query_params = None  # get_uxp_query_params()
-    url = base_url
 
     logger.debug(f"Editing person information: {data}")
     try:
-        if config_instance.xroad_protocol == "https":
-            # Send HTTPS request to update person information
-            response = requests.put(url, json=data, headers=headers, params=query_params,
-                                    cert=(os.path.join(config_instance.cert_path, config_instance.cert_file),
-                                          os.path.join(config_instance.cert_path, config_instance.key_file)),
-                                    verify=os.path.join(config_instance.cert_path, config_instance.xroad_cert_file))
-
-            #download_asic_from_trembita(query_params.get('queryId'), config_instance)
-        else:
-            # Send HTTP request to update person information
-            response = requests.put(url, json=data, headers=headers, params=query_params)
-
+        response = send_via_security_server("PUT", url, headers, config_instance, json=data)
     except requests.exceptions.RequestException as e:
         logger.error(f"Error editing person information: {e}")
         raise ValueError(f"Error while sending HTTP PUT: {e}")
 
-    if not response.content:
-        json_body = {"message": "Nothing to display"}
-        logger.info("Edit complete, received empty response.")
-        return CustomResponse(status_code=response.status_code, body=json_body)
-
-    logger.info(f"Edit complete, received response: {response.json()}")
-    return CustomResponse(status_code=response.status_code, body=response.json())
+    return _to_custom_response(response, "Edit")
 
 
-def service_delete_person(data: dict, config_instance) -> CustomResponse:
+def service_delete_person(person_id: str, config_instance) -> CustomResponse:
     # Delete person information via X-Road service
     base_url = get_rest_xroad_uri(config_instance) + "/person"
     headers = get_xroad_headers_from_config(config_instance)
-    query_params = None  # get_uxp_query_params()
 
-    url = f"{base_url}/unzr/{data['unzr']}"
+    url = f"{base_url}/personId/{quote(person_id, safe='')}"
 
-    logger.info(f"Deleting person with UNZR id: {data['unzr']}")
+    logger.info(f"Deleting person with personId: {person_id}")
     try:
-        if config_instance.xroad_protocol == "https":
-            # Send HTTPS request to delete person
-            response = requests.delete(url, headers=headers, params=query_params,
-                                       cert=(os.path.join(config_instance.cert_path, config_instance.cert_file),
-                                             os.path.join(config_instance.cert_path, config_instance.key_file)),
-                                       verify=os.path.join(config_instance.cert_path,
-                                                           config_instance.xroad_cert_file))
-
-            # download_asic_from_trembita(query_params.get('queryId'), config_instance)
-        else:
-            # Send HTTP request to delete person
-            response = requests.delete(url, headers=headers, params=query_params)
+        response = send_via_security_server("DELETE", url, headers, config_instance)
     except Exception as e:
         json_body = {"Error while sending HTTP DELETE": f"{e}"}
         logger.error(f"Error deleting person: {e}")
         return CustomResponse(status_code=500, body=json_body)
 
-    logger.info(f"Delete complete, received response: {response.json()}")
-    return CustomResponse(status_code=response.status_code, body=response.json())
+    return _to_custom_response(response, "Delete")
 
 
 def service_add_person(data: dict, config_instance) -> CustomResponse:
     # Add a new person via the X-Road service
-    base_url = get_rest_xroad_uri(config_instance) + "/person"
+    url = get_rest_xroad_uri(config_instance) + "/person"
     headers = get_xroad_headers_from_config(config_instance)
-    query_params = None  # get_uxp_query_params()
 
-    url = base_url
     logger.info(f"Adding new person: {data}")
     try:
-        if config_instance.xroad_protocol == "https":
-            # Send HTTPS request to add new person
-            response = requests.post(url, json=data, headers=headers, params=query_params,
-                                     cert=(os.path.join(config_instance.cert_path, config_instance.cert_file),
-                                           os.path.join(config_instance.cert_path, config_instance.key_file)),
-                                     verify=os.path.join(config_instance.cert_path, config_instance.xroad_cert_file))
-
-            # download_asic_from_trembita(query_params.get('queryId'), config_instance)
-        else:
-            # Send HTTP request to add new person
-            response = requests.post(url, json=data, headers=headers, params=query_params)
-
-        if response.status_code > 400:
+        response = send_via_security_server("POST", url, headers, config_instance, json=data)
+        if response.status_code >= 400:
             logger.error(f"An error occurred while adding the person, status code: {response.status_code}")
-
     except Exception as e:
         json_body = {"Error while sending HTTP POST": f"{e}"}
         logger.error(f"Error occurred while adding new person: {e}")
         return CustomResponse(status_code=500, body=json_body)
 
-    logger.info(f"Add request processed successfully, response received: {response.json()}")
-    return CustomResponse(status_code=response.status_code, body=response.json())
+    return _to_custom_response(response, "Add")
 
 
 def create_dir_if_not_exist(dir_path: str):
@@ -582,17 +490,103 @@ def create_dir_if_not_exist(dir_path: str):
         logger.info(f"Directory '{dir_path}' already exists.")
 
 
-def get_files_with_metadata(directory):
-    # Retrieve list of files with metadata from the specified directory
-    logger.info(f"Retrieving file metadata from directory: {directory}")
-    files_metadata = []
-    for filename in os.listdir(directory):
-        filepath = os.path.join(directory, filename)
-        creation_time = os.path.getctime(filepath)
-        creation_time_str = datetime.fromtimestamp(creation_time).strftime('%Y-%m-%d %H:%M:%S')
-        files_metadata.append({
-            'name': filename,
-            'creation_time': creation_time_str
-        })
-    logger.info(f"File metadata retrieved: {files_metadata}")
-    return files_metadata
+# ---------------------------------------------------------------------------------------------------------------------
+# Signed message archives (ASiC) - X-Road Security Server "asic" download service (X-Road manual UG-SIGDOC)
+# The client remembers its own transactions (queryId = X-Road-Id) in a journal file; the archive of a transaction is
+# requested from the Security Server only when the user presses "Download" on the "Signed Messages" page.
+# ---------------------------------------------------------------------------------------------------------------------
+TRANSACTION_JOURNAL = "transactions.jsonl"
+QUERY_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,200}$")
+
+
+def record_transaction(config_instance, query_id: str, operation: str, status_code: int):
+    # Append one transaction to the journal (one JSON object per line); errors here must not break the request
+    try:
+        entry = {
+            "time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "queryId": query_id,
+            "operation": operation,
+            "status": status_code,
+        }
+        with open(os.path.join(config_instance.asic_path, TRANSACTION_JOURNAL), "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+        logger.debug(f"Transaction recorded: {entry}")
+    except Exception as e:
+        logger.error(f"Could not record transaction {query_id}: {e}")
+
+
+def list_transactions(config_instance, limit: int = 200) -> list:
+    # Return the most recent transactions (newest first), marking those whose archive was already downloaded
+    journal = os.path.join(config_instance.asic_path, TRANSACTION_JOURNAL)
+    if not os.path.exists(journal):
+        return []
+    entries = []
+    with open(journal, encoding="utf-8") as f:
+        for line in f:
+            try:
+                entries.append(json.loads(line))
+            except ValueError:
+                continue
+    entries = entries[-limit:][::-1]
+    for entry in entries:
+        entry["downloaded"] = os.path.exists(get_asic_file_path(config_instance, entry.get("queryId", "")))
+    return entries
+
+
+def is_known_transaction(config_instance, query_id: str) -> bool:
+    # Only transactions made by this client (present in the journal) may be downloaded
+    journal = os.path.join(config_instance.asic_path, TRANSACTION_JOURNAL)
+    if not QUERY_ID_PATTERN.fullmatch(query_id or "") or not os.path.exists(journal):
+        return False
+    with open(journal, encoding="utf-8") as f:
+        for line in f:
+            try:
+                if json.loads(line).get("queryId") == query_id:
+                    return True
+            except ValueError:
+                continue
+    return False
+
+
+def get_asic_file_name(query_id: str) -> str:
+    return f"{query_id}.zip"
+
+
+def get_asic_file_path(config_instance, query_id: str) -> str:
+    return os.path.join(config_instance.asic_path, get_asic_file_name(query_id))
+
+
+def download_asic_from_security_server(query_id: str, config_instance) -> str:
+    # Download the signed documents (request and response, ASiC-E containers in a ZIP archive) of one transaction:
+    # GET http(s)://SECURITYSERVER/asic?queryId=...&xRoadInstance=...&memberClass=...&memberCode=...&subsystemCode=...
+    # The client subsystem identifier (not the service identifier) is used.
+    file_path = get_asic_file_path(config_instance, query_id)
+    if os.path.exists(file_path):
+        logger.info(f"ASiC archive for {query_id} already downloaded: {file_path}")
+        return file_path
+
+    query_params = {
+        "queryId": query_id,
+        "xRoadInstance": config_instance.client_instance,
+        "memberClass": config_instance.client_org_type,
+        "memberCode": config_instance.client_org_code,
+        "subsystemCode": config_instance.client_org_sub,
+    }
+    url = get_base_xroad_uri(config_instance) + "/asic"
+    logger.info(f"Downloading ASiC archive from {url} with parameters {query_params}")
+    try:
+        response = requests.get(url, params=query_params, timeout=60, **get_client_tls_params(config_instance))
+    except Exception as e:
+        logger.error(f"Error downloading ASiC archive: {e}")
+        raise ValueError(f"Error while requesting the signed message archive from the Security Server: {e}")
+
+    if response.status_code != 200 or not response.content.startswith(b"PK"):
+        # Not a ZIP archive: the Security Server returned an error (e.g. message logging disabled, record not found,
+        # signatures not timestamped yet)
+        logger.error(f"ASiC download failed, HTTP {response.status_code}: {response.text[:1000]}")
+        raise ValueError(f"Security Server returned HTTP {response.status_code}: {response.text[:1000]}")
+
+    with open(file_path, "wb") as f:
+        f.write(response.content)
+    logger.info(f"ASiC archive saved: {file_path}")
+    return file_path

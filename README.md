@@ -2,23 +2,22 @@
 
 ## Client Description
 
-The REST client described in this guide is developed in Python using the FastAPI framework and is compatible with the X-Road system.
+The REST client described in this guide is developed in Python using the Flask framework and is compatible with the X-Road system.
 
-FastAPI is a modern, fast (high-performance) web framework for building APIs with Python 3.10+ based on standard asynchronous calls.
+This client allows retrieving information about informational objects (persons) and managing their status, including sending requests for searching, retrieving, creating, updating, and deleting objects to the respective service.
 
-This client allows retrieving information about informational objects (users) and managing their status, including sending requests for searching, retrieving, creating, updating, and deleting objects to the respective service.
+Additional features include downloading archives containing digitally signed request and response messages in ASiC container format from the X-Road Security Server (optional), as well as generating keys and certificates for mutual authentication between the REST client and the X-Road Security Server.
 
-Additional features include uploading archives containing digitally signed request and response messages in ASiC container format, as well as generating keys and certificates for mutual authentication between the REST client and the X-Road system Security Server (ШБО).
-
-To demonstrate integration with the X-Road system, a [web service](https://github.com/MadCat-88/Trembita_Py_R_SyncSrv) was developed to work with this web client.
+To demonstrate integration with the X-Road system, a [web service](https://github.com/e-governance-academy/X-Road_REST_service_example/) was developed to work with this web client.
 
 ## Software Requirements
 
-| Software       | Version  | Notes                                                                                                                                                                                                       |
-|:---------------|:--------:|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Ubuntu Server  |  24.04   | Recommended virtual machine specs:<br/> CPU: 1 <br/> RAM: 512 MB                                                                                                                                            |
-| Python         | **3.10!**| Installed automatically via script.<br/> You may also install it manually depending on the installation method.<br/>**Important!** If the Python version is below 3.10, the client will not work.  |
-| Git            |          | For cloning the repository                                                                                                                                                                                  |
+| Software       | Version  | Notes                                                                                                                                                                                                                                          |
+|:---------------|:--------:|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Ubuntu Server  |  24.04   | Recommended virtual machine specs:<br/> CPU: 1 <br/> RAM: 512 MB<br/>Ubuntu 22.04 is also supported: Python 3.12 is then installed from the deadsnakes PPA alongside the system Python 3.10.                                                    |
+| Python         | **3.12** | Installed automatically via script.<br/> You may also install it manually depending on the installation method.                                                                                                                              |
+| Git            |          | For cloning the repository                                                                                                                                                                                                                     |
+| OpenSSL        |          | For generating the self-signed HTTPS certificate of the web client                                                                                                                                                                             |
 
 ## Dependencies
 
@@ -31,33 +30,45 @@ The project consists of the following files and directories:
 ```
 X-Road_REST_client_example/
 ├── Dockerfile                    # Dockerfile for containerizing the application
-├── LICENSE                       # License
+├── LICENSE                       # License (MIT)
 ├── README.Docker.md              # Documentation
 ├── README.md                     # Documentation
 ├── app.py                        # Application entry point
-├── asic                          # Folder for storing ASiC containers with exchange results
-├── certs                         # Folder for app key and certificate for HTTPS, and the X-Road Security Server certificate
-│    ├── cert.pem
-│    └── key.pem
+├── asic                          # Folder for the transaction journal and downloaded ASiC archives
+├── certs                         # Folder for certificates (offered for download on the "Certificates" page)
+│    ├── cert.pem                 # Client certificate for mutual TLS with the X-Road Security Server (generated automatically)
+│    ├── web_cert.pem             # Self-signed HTTPS certificate for browser access (generated by generate_web_tls_cert.sh)
+│    └── xroad.pem                # Internal TLS certificate of the X-Road Security Server (uploaded by the administrator)
+├── keys                          # Folder for private keys (mode 0700, not accessible from the web interface)
+│    ├── key.pem                  # Client private key for mutual TLS with the X-Road Security Server (generated automatically)
+│    └── web_key.pem              # HTTPS private key for browser access (generated by generate_web_tls_cert.sh)
 ├── compose.yaml
 ├── config.ini                    # Application configuration file
-├── deploy.sh                     # Automatic installation script
 ├── docs                          # Documentation
+│    ├── configuration.md         # Documentation
+│    ├── delete.md                # Manual removal
 │    ├── docker_installation.md   # Documentation
 │    ├── manual_installation.md   # Documentation
 │    └── script_installation.md   # Documentation
+├── generate_certs.sh             # Generation of the X-Road client key and certificate (for Docker)
+├── generate_web_tls_cert.sh      # Generation of the self-signed HTTPS certificate for browser access
+├── gunicorn_conf.py              # Gunicorn configuration (HTTP or HTTPS listener)
 ├── remove.sh                     # Automatic removal script
 ├── requirements.txt              # Application dependencies
+├── static
+│    └── person_validation.js     # Browser-side validation of the person data
 ├── templates                     # Folder with application webpage templates
 │    ├── create_person.html       # Web page template
 │    ├── error.html               # Web page template
 │    ├── list_certs.html          # Web page template
-│    ├── list_files.html          # Web page template
+│    ├── list_files.html          # Web page template (signed messages, ASiC)
 │    ├── list_person.html         # Web page template
 │    ├── navbar.html              # Web page template
 │    ├── search_form.html         # Web page template
 │    └── user_form.html           # Web page template
-└── utils.py                      # X-Road interaction library
+├── utils.py                      # X-Road interaction library
+├── validation.py                 # Back-end validation of the person data
+└── x-road_rest_client_example_deploy.sh  # Automatic installation script
 ```
 
 ## Client Installation
@@ -71,40 +82,51 @@ The client can be installed via an automatic installation script or manually. It
 
 ## Client Administration
 
+The web client can listen for browsers on two ports, each served by its own instance of the systemd template unit `x-road_rest_client_example@.service`:
+
+| Instance                          | Access                                | Default port | `config.ini` option   |
+|:----------------------------------|:--------------------------------------|:------------:|:----------------------|
+| `x-road_rest_client_example@http`  | plain HTTP                            | 5000         | `[web] http_port`     |
+| `x-road_rest_client_example@https` | HTTPS with a self-signed certificate  | 5001         | `[web] https_port`    |
+
+Both are enabled by default. A listener is disabled by commenting out its port in `config.ini` (or in the header of the [installation script](./docs/script_installation.md)) and disabling its instance. The commands below use both instances; omit the one you have disabled.
+
 ### Starting the Web Client
 
-To start the web client, run the following command:
-
 ```bash
-sudo systemctl start x-road_rest_client_example
+sudo systemctl start x-road_rest_client_example@http x-road_rest_client_example@https
 ```
 
 ### Accessing the Web Client
 
 To access the web interface of the client, go to:  
-`http://<your_server_ip>:5000`
+`http://<your_server_ip>:5000` or `https://<your_server_ip>:5001`
+
+The HTTPS certificate is self-signed, so the browser shows a warning that has to be accepted once. The certificate contains the host names and all IP addresses of the server (subjectAltName).
 
 ### Checking Web Client Status
 
-To check the status of the web client, run:
-
 ```bash
-sudo systemctl status x-road_rest_client_example
+sudo systemctl status x-road_rest_client_example@http x-road_rest_client_example@https
 ```
 
 ### Stopping the Web Client
 
-To stop the web service, run:
+```bash
+sudo systemctl stop x-road_rest_client_example@http x-road_rest_client_example@https
+```
+
+### Restarting the Web Client (e.g. after changing `config.ini`)
 
 ```bash
-sudo systemctl stop x-road_rest_client_example
+sudo systemctl restart x-road_rest_client_example@http x-road_rest_client_example@https
 ```
 
 ### Removing the Web Client
 
 A script `remove.sh` is provided to remove the web client and all related components.
 
-When executed, the script will stop and remove the web client, delete the virtual environment, cloned repository, and system dependencies.
+Run it from the project directory. It stops and removes both listener instances and the systemd unit, deletes the log file, the certificate, private key and ASiC directories (also if they are configured outside the project directory) and the project directory with the virtual environment. System packages are kept unless the script is run as `REMOVE_PACKAGES=true ./remove.sh` (removes Python 3.12 and the deadsnakes PPA where Python 3.12 is not the system Python, e.g. Ubuntu 22.04). The steps can also be performed [manually](./docs/delete.md).
 
 To run the script:
 
@@ -126,31 +148,75 @@ By default, the event log is stored in the file `/tmp/x-road_rest_client_example
 
 Logging parameters are configured in the `config.ini` file. See [configuration guide](./docs/configuration.md) for details.
 
-To view the web client's log:
+To view the output of the web client processes:
 
 ```bash
-journalctl -u x-road_rest_client_example -f
+journalctl -u 'x-road_rest_client_example@*' -f
 ```
 
 ### HTTPS Configuration
 
-To configure HTTPS communication with the X-Road Security Server:
+The web client uses two independent TLS connections:
 
-1. Set the appropriate protocol in the config file (`config.ini`). See [configuration guide](./docs/configuration.md) for details.
+1. **Browser → web client** (HTTPS listener, port 5001 by default). The self-signed certificate `web_cert.pem` and key `web_key.pem` are generated by `generate_web_tls_cert.sh` (ECDSA P-256 by default; P-384 and RSA 4096 alternatives are in the script as comments). The installation script runs it automatically when HTTPS is enabled; existing files are reused on redeployment. To generate a new certificate, delete both files (`certs/web_cert.pem`, `keys/web_key.pem`), run `bash ./generate_web_tls_cert.sh certs web_cert.pem web_key.pem keys` and restart the `@https` instance.
 
-2. Upload the client’s certificate (available in the "Certificates" tab in the web interface, file `cert.pem`) to the appropriate X-Road subsystem.
-
-3. Upload the internal TLS certificate of the X-Road Security Server to the client’s certificate directory (by default: `/X-Road_REST_client_example/certs/`). See [configuration guide](./docs/configuration.md) for details.
+2. **Web client → X-Road Security Server** (mutual TLS, `[xroad] protocol = https`):
+    1. Set the appropriate protocol in the config file (`config.ini`). See [configuration guide](./docs/configuration.md) for details.
+    2. Upload the client's certificate (available in the "Certificates" tab in the web interface, file `cert.pem`) to the appropriate X-Road subsystem.
+    3. Upload the internal TLS certificate of the X-Road Security Server to the client's certificate directory (by default: `/X-Road_REST_client_example/certs/`). See [configuration guide](./docs/configuration.md) for details.
 
 **Important:** The web client supports only PEM format certificates.
 
+**Private keys:** the private keys (`key.pem`, `web_key.pem`) are kept in the `keys` directory (`[xroad] key_path`, mode 0700), separately from the certificates. Only the `certs` directory is listed on the "Certificates" page, and files containing a private key are never listed or downloadable, even if copied there by mistake. Private keys left in `certs` by an earlier version are moved to `keys` automatically when the web client starts, so existing certificates registered on the Security Server stay valid.
+
+### Operation in a Closed Network
+
+Once installed, the web client needs no Internet access: browsers load all CSS, JavaScript and fonts (Bootstrap, jQuery, Popper, Font Awesome) from the web client itself, from the copies included in the installed Flask-Bootstrap4 package (`[web] serve_local_assets = true`, default). Setting it to `false` makes browsers load these files from public CDNs instead. The only network connection of the web client is to the X-Road Security Server.
+
+The installation itself (installation script, manual installation or Docker image build) downloads packages from the Ubuntu repositories (and the deadsnakes PPA on Ubuntu 22.04), from PyPI and the repository from GitHub; in a closed network, provide local mirrors of these sources.
+
 ## Web Client Integration with the X-Road System
 
-For full integration with the X-Road system, the web client must be able to add HTTP headers to requests required for transmission through X-Road secure gateways.  
-Additionally, for identifying messages in its own information system, the client must assign a unique identifier in the `Uxp-queryID` header for each request.  
-More details on headers are provided in the [guide on working with REST services in the Trembita system](https://github.com/MadCat-88/Services-development-for-Trembita-system/blob/main/REST%20services%20development%20for%20Trembita%20system.md#%D0%B7%D0%B0%D0%B3%D0%BE%D0%BB%D0%BE%D0%B2%D0%BA%D0%B8-%D0%B7%D0%B0%D0%BF%D0%B8%D1%82%D1%96%D0%B2-%D0%B4%D0%BB%D1%8F-rest-%D1%81%D0%B5%D1%80%D0%B2%D1%96%D1%81%D1%96%D0%B2-%D0%BD%D0%B5%D0%BE%D0%B1%D1%85%D1%96%D0%B4%D0%BD%D1%96-%D0%B7%D0%B0%D0%B4%D0%BB%D1%8F-%D0%B7%D0%B0%D0%B1%D0%B5%D0%B7%D0%BF%D0%B5%D1%87%D0%B5%D0%BD%D0%BD%D1%8F-%D1%81%D1%83%D0%BC%D1%96%D1%81%D0%BD%D0%BE%D1%81%D1%82%D1%96-%D0%B7-%D1%81%D0%B8%D1%81%D1%82%D0%B5%D0%BC%D0%BE%D1%8E-%D1%82%D1%80%D0%B5%D0%BC%D0%B1%D1%96%D1%82%D0%B0).
+For full integration with the X-Road system, the web client adds the HTTP headers required by the X-Road message protocol for REST to every request sent through the Security Server:
+
+- `X-Road-Client` – identifier of the client subsystem (`instance/memberClass/memberCode/subsystemCode`);
+- `X-Road-Id` – unique identifier of the message, generated by the client for each request (`<instance>-<UUID>`); it is used as `queryId` when downloading signed messages;
+- `X-Road-UserId` – identifier of the user (a constant value in this example).
+
+More details on the headers are provided in the [X-Road Message Protocol for REST](https://docs.x-road.global/Protocols/pr-rest_x-road_message_protocol_for_rest.html).
 
 In this web client, header configuration is done via the `config.ini` file. See the [configuration guide](./docs/configuration.md) for detailed information.
+
+## Data Validation
+
+Each person is identified by `personId`: exactly 13 digits 0-9 (e.g. `2024102412345`), without spaces or dashes. The other fields are:
+
+| Field         | Required | Rule                                                                   |
+|:--------------|:--------:|:-----------------------------------------------------------------------|
+| `name`        | yes      | letters (any alphabet) and apostrophe; parts separated by a single space or hyphen (e.g. `Mary Jane`, `Smith-Jones`); up to 128 characters |
+| `surname`     | yes      | letters (any alphabet) and apostrophe; parts separated by a single space or hyphen (e.g. `Mary Jane`, `Smith-Jones`); up to 128 characters |
+| `patronym`    | no       | letters (any alphabet) and apostrophe; parts separated by a single space or hyphen (e.g. `Mary Jane`, `Smith-Jones`); up to 128 characters |
+| `dateOfBirth` | yes      | date `YYYY-MM-DD`, not in the future                                   |
+| `gender`      | yes      | `male` or `female`                                                     |
+| `personId`    | yes      | exactly 13 digits 0-9                                                  |
+
+The same rules are checked on every side, which is mandatory for real information systems:
+
+1. **Web client front-end** (browser): HTML input constraints with hints, and `static/person_validation.js`.
+2. **Web client back-end** (Flask): `validation.py` checks every request coming from the browser; invalid data is rejected with HTTP 422 and is not sent to X-Road. The browser can be bypassed, so the back-end must never rely on it.
+3. **Web service**: the X-Road REST service validates all request fields again, regardless of the validation done by any client.
+
+## Signed Messages (ASiC)
+
+The X-Road Security Server signs and timestamps every request and response and, if message logging is enabled, keeps them in its message log (30 days by default). The web client can download them via the Security Server signed document download service (`/asic`, see the [Signed Document Download and Verification Manual](https://docs.x-road.global/Manuals/ug-sigdoc_x-road_signed_document_download_and_verification_manual.html)).
+
+This function is **disabled by default** (`[xroad] asic_download = false`), because it requires message logging on the Security Server. When it is enabled:
+
+- the client records each transaction (`X-Road-Id`, time, operation, HTTP status) in `asic/transactions.jsonl`;
+- the "Signed Messages (ASiC)" page lists these transactions; "Download" requests the archive of the transaction from the Security Server (parameters `queryId`, `xRoadInstance`, `memberClass`, `memberCode`, `subsystemCode` of the client subsystem), saves it in the `asic` directory and sends it to the browser;
+- the function works with both `[xroad] protocol = http` and `https`.
+
+The downloaded ZIP archive contains ASiC-E containers (`.asice`), which can be verified with the X-Road `asicverifier` tool. If the Security Server timestamps messages in batches, a download immediately after the request may fail until the timestamp is created; retry after a short while.
 
 ## Using the Web Client
 
@@ -159,18 +225,22 @@ To access the web interface of the developed client, go to:
 ```
 http://<your_server_ip>:5000
 ```
+or
+```
+https://<your_server_ip>:5001
+```
 
 In this interface, you can:
 
-1. Search for records in the database by specific parameters.  
+1. Search for records in the database by `personId`, name, surname, patronymic, date of birth or gender.  
 2. Create records in the database.  
 3. Modify database records.  
 
-**Important!** Service limitation – the **unzr** field cannot be modified!
+**Important!** The service finds the record to modify by `personId`, so the **personId** field cannot be modified!
 
-4. Delete records from the database using the UNZR field.  
-5. If HTTPS is used for communication with the X-Road system, you can download ASiC containers with requests from the web client to the web service transmitted through the Security Server.  
-6. Download the client’s certificate for mutual authentication with the Security Server. This can be done from the "Certificates" tab.
+4. Delete records from the database using the `personId` field.  
+5. If enabled, download signed request and response messages (ASiC) of the transactions made by the web client from the Security Server ("Signed Messages (ASiC)" tab).  
+6. Download the client's certificate for mutual authentication with the Security Server. This can be done from the "Certificates" tab.
 
 ## Contributing
 
@@ -178,7 +248,9 @@ If you wish to contribute to the project, please fork the repository and submit 
 
 ## License
 
-This project is licensed under the MIT License.
+This project is licensed under the MIT License, see [LICENSE](./LICENSE).
+
+The browser libraries served by the web client are distributed in the Flask-Bootstrap4 package under their own licenses (Bootstrap, jQuery and Popper: MIT; Font Awesome Free: icons CC BY 4.0, fonts SIL OFL 1.1, code MIT).
 
 ##
 

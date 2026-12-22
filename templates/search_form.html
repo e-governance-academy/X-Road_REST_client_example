@@ -7,30 +7,69 @@
 <div class="container mt-5">
     <!-- Page heading -->
     <h2>Database Search</h2>
+    <div id="messageBox" style="display: none;"></div>  <!-- Field for displaying validation messages -->
     <!-- Form for searching the database -->
-    <form method="POST" action="/">
+    <form id="searchForm" method="POST" action="/">
         <!-- Form group for selecting the search field -->
         <div class="form-group">
             <label for="search-field">Choose a field to search</label>
             <!-- Dropdown for selecting the search field -->
             <select class="form-control" id="search-field" name="search_field" required>
+                <option value="personId">Person ID</option>
                 <option value="name">Name</option>
                 <option value="surname">Surname</option>
                 <option value="patronym">Patronymic</option>
                 <option value="dateOfBirth">Date of Birth</option>
-                <option value="passportNumber">Passport Number</option>
-                <option value="unzr">UNZR</option>
-                <option value="rnokpp">RNOKPP</option>
+                <option value="gender">Gender</option>
             </select>
         </div>
         <!-- Form group for entering the search value -->
         <div class="form-group">
             <label for="search-value">Value to search for</label>
-            <!-- Text input for the search value -->
+            <!-- Text input for the search value; its constraints follow the selected field -->
             <input type="text" class="form-control" id="search-value" name="search_value" required>
+            <small id="search-hint" class="form-text text-muted"></small>
         </div>
         <!-- Submit button -->
         <button type="submit" class="btn btn-primary">Search</button>
     </form>
 </div>
+
+<script src="{{ url_for('static', filename='person_validation.js') }}"></script>
+<script>
+// HTML constraints for each search field (the same rules are checked again by the back-end and the service)
+const SEARCH_CONSTRAINTS = {
+    personId:    { pattern: '[0-9]{13}', maxlength: 13, inputmode: 'numeric', placeholder: 'e.g. 2024102412345' },
+    name:        { pattern: "[\\p{L}']+(?:(?: |-)[\\p{L}']+)*", maxlength: 128, placeholder: 'e.g. John' },
+    surname:     { pattern: "[\\p{L}']+(?:(?: |-)[\\p{L}']+)*", maxlength: 128, placeholder: 'e.g. Smith' },
+    patronym:    { pattern: "[\\p{L}']+(?:(?: |-)[\\p{L}']+)*", maxlength: 128, placeholder: 'e.g. Robert' },
+    dateOfBirth: { pattern: '[0-9]{4}-[0-9]{2}-[0-9]{2}', maxlength: 10, placeholder: 'YYYY-MM-DD, e.g. 2024-10-24' },
+    gender:      { pattern: 'male|female', maxlength: 6, placeholder: 'male or female' },
+};
+
+const fieldSelect = document.getElementById('search-field');
+const valueInput = document.getElementById('search-value');
+
+function applyConstraints() {
+    const field = fieldSelect.value;
+    const c = SEARCH_CONSTRAINTS[field];
+    valueInput.pattern = c.pattern;
+    valueInput.maxLength = c.maxlength;
+    valueInput.placeholder = c.placeholder;
+    valueInput.title = PersonValidation.HINTS[field];
+    if (c.inputmode) { valueInput.setAttribute('inputmode', c.inputmode); } else { valueInput.removeAttribute('inputmode'); }
+    document.getElementById('search-hint').textContent = PersonValidation.HINTS[field];
+}
+fieldSelect.addEventListener('change', applyConstraints);
+applyConstraints();
+
+document.getElementById('searchForm').addEventListener('submit', function(event) {
+    // HTML constraints are already satisfied here; repeat the full check (e.g. real calendar date, not in the future)
+    const errors = PersonValidation.validateSearch(fieldSelect.value, valueInput.value);
+    if (errors.length) {
+        event.preventDefault();
+        PersonValidation.showErrors(errors, document.getElementById('messageBox'));
+    }
+});
+</script>
 {% endblock %}

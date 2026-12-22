@@ -17,10 +17,12 @@
             <li class="nav-item {% if current_page == 'create' %}active{% endif %}">
                 <a class="nav-link" href="/create">Create Record</a>
             </li>
-            <!-- Menu item for ASIC containers page, active when current page is "files" -->
+            <!-- Menu item for the signed messages (ASiC) page, shown only when ASiC download is enabled in config.ini -->
+            {% if asic_enabled %}
             <li class="nav-item {% if current_page == 'files' %}active{% endif %}">
-                <a class="nav-link" href="/files">ASIC Containers Page</a>
+                <a class="nav-link" href="/files">Signed Messages (ASiC)</a>
             </li>
+            {% endif %}
             <!-- Menu item for certificates page, active when current page is "certs" -->
             <li class="nav-item {% if current_page == 'certs' %}active{% endif %}">
                 <a class="nav-link" href="/certs">Certificates</a>
